@@ -112,6 +112,7 @@ Markdown プレビューは現在の文書を折り返し、コードブロッ�
 ### ナビゲーション
 
 - `Up` / `Down` / `Left` / `Right`: カーソル移動
+- マウスのクリック: その位置へカーソル移動（Edit と Glide）。文字の選択は `Shift` + ドラッグ（端末によってはキーが違う: iTerm2 は `Option`、macOS の「ターミナル」は `Fn`）。config の `mouse = false` で無効になる
 - `Ctrl+A`: 行頭
 - `Ctrl+E`: 行末
 - `Alt+\` / `Ctrl+Home`: ファイル先頭
@@ -227,6 +228,10 @@ status_bar_bg = "darkgray"
 status_bar_fg = "white"
 
 cursor_blink = true
+
+# 編集中にクリックでカーソルを移動する。その間、文字の選択は Shift + ドラッグ。
+# false にするとマウスは端末に残る。
+mouse = true
 
 # 定常モード（戻り先の「家」）: "edit"（既定・nano のように打つ）か
 # "glide"（vim のように動く）。起動時だけでなく、あらゆる操作の戻り先が

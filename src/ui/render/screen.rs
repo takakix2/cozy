@@ -253,7 +253,7 @@ fn render_help_narrow(editor: &mut EditorState, f: &mut Frame, area: Rect) {
     //    手で書いていた間の短縮をやめて、帯と同じ口から出す。
     let k = |a: crate::shortcuts::EditorAction| narrow_keys(editor, a);
     use crate::shortcuts::EditorAction as A;
-    let lines: Vec<Line> = vec![
+    let mut lines: Vec<Line> = vec![
         Line::from(Span::styled(
             "cozy Help",
             Style::default()
@@ -302,6 +302,12 @@ fn render_help_narrow(editor: &mut EditorState, f: &mut Frame, area: Rect) {
         //    ⚠️ ただし **F4（diff review）だけは他のどの行にも出ていなかった**ので、
         //    自分の行を与えた —— 消すと押せる物の案内が 1 つ減る。
         Line::from(format!("{}  → Diff review", k(A::ToggleDiffReview))),
+    ];
+    if editor.mouse_enabled() {
+        lines.push(Line::from("Click  → Move cursor"));
+        lines.push(Line::from("Shift+drag  → Select text"));
+    }
+    lines.extend([
         Line::from(""),
         Line::from(Span::styled("── View ──────────────────", hdr)),
         shortcut_pair(
@@ -372,7 +378,7 @@ fn render_help_narrow(editor: &mut EditorState, f: &mut Frame, area: Rect) {
         shortcut_pair("p", "Paste↓", "P", "Paste↑", col, 0),
         Line::from(""),
         Line::from(Span::styled("Esc → back to Edit", dim)),
-    ];
+    ]);
 
     render_help_body(editor, f, area, lines);
 }
@@ -475,7 +481,7 @@ fn render_help_wide(editor: &mut EditorState, f: &mut Frame, area: Rect) {
     //    べた書きのままで**嘘をついていない**。欄は `help_key_line` と同じ 2 + 18 桁。
     let raw = |keys: &str, text: &str| Line::from(format!("  {keys:<18}{text}"));
 
-    let lines = vec![
+    let mut lines = vec![
         Line::from(Span::styled("cozy — Keyboard Shortcuts", cyan)),
         Line::from(""),
         Line::from(Span::styled(
@@ -502,6 +508,12 @@ fn render_help_wide(editor: &mut EditorState, f: &mut Frame, area: Rect) {
         kl(A::FileTop, "File top"),
         kl(A::FileBottom, "File bottom"),
         kl(A::EnterGlide, "Enter Glide mode"),
+    ];
+    if editor.mouse_enabled() {
+        lines.push(raw("Click", "Move cursor"));
+        lines.push(raw("Shift+drag", "Select text"));
+    }
+    lines.extend([
         Line::from(""),
         Line::from(Span::styled("=== View ===", yel)),
         kl(A::ToggleLineNumbers, "Toggle line numbers"),
@@ -593,7 +605,7 @@ fn render_help_wide(editor: &mut EditorState, f: &mut Frame, area: Rect) {
         raw("r", "Enter Replace mode"),
         raw("Esc", "Return to Edit mode"),
         Line::from(""),
-    ];
+    ]);
 
     render_help_body(editor, f, area, lines);
 }

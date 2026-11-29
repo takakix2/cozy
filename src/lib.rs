@@ -160,15 +160,15 @@ pub fn run<W: Write>(
             return imageview::run_embedded(path, writer, event_src, &caps, config.terminal_size);
         }
     }
-    // Ask the terminal for wheel reports only when it is a real one (no fixed
+    // Ask the terminal for wheel and click reports only when it is a real one (no fixed
     // size handed in): crossterm then parses the replies. An embedding host
     // (argotty) feeds key names through its own queue, so the report bytes
     // would arrive there as stray keys; such a host sends `Action::Wheel` itself.
-    let report_wheel = config.terminal_size.is_none();
+    let real_terminal = config.terminal_size.is_none();
     let mut terminal = create_terminal(writer, config.terminal_size)?;
     let mut editor = create_editor(config);
 
-    event_loop::run(&mut terminal, &mut editor, event_src, report_wheel)?;
+    event_loop::run(&mut terminal, &mut editor, event_src, real_terminal)?;
 
     Ok(())
 }

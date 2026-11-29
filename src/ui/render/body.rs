@@ -41,6 +41,7 @@ pub fn render_text_buffer(editor: &mut EditorState, f: &mut Frame, area: Rect) {
 
     // Store text_display_width before adjust_scroll (which needs it for soft wrap)
     editor.text_display_width = text_width;
+    editor.text_area = Some((area, text_x_offset));
     editor.adjust_scroll(viewport_height);
 
     // Refresh syntax highlight spans for the visible window (no-op unless the

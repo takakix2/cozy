@@ -30,6 +30,10 @@ status_bar_fg = "white"
 # カーソルの点滅（true: 点滅する, false: 点滅しない）
 cursor_blink = true
 
+# Click to move the cursor while editing. Selecting text there then takes
+# Shift + drag. Set to false to leave the mouse to the terminal.
+mouse = true
+
 # 定常モード（戻り先の「家」）。"edit" = nano のように打つ。"glide" = vim のように動く。
 # 起動時だけでなく、保存・検索・ジャンプ等あらゆる操作の戻り先がこのモードになる。
 # 初期値 "edit"（隠れ状態ゼロ）。vim 派は "glide" に。Glide からは i/a/o で Edit に入る。

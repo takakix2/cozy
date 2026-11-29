@@ -57,11 +57,12 @@ impl TerminalSession {
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
-        // The event loop turns wheel reporting off on its way out, but not past a
-        // panic — a shell left reporting would echo `^[[<64;…M` on every notch.
+        // The event loop turns mouse reporting off on its way out, but not past a
+        // panic — a shell left reporting would echo `^[[<0;…M` on every click.
         {
             use std::io::Write;
             let mut stdout = io::stdout();
+            let _ = stdout.write_all(crate::event_loop::CLICK_OFF);
             let _ = stdout.write_all(crate::event_loop::WHEEL_OFF);
             let _ = stdout.flush();
         }

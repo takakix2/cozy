@@ -112,6 +112,7 @@ The source of truth for key bindings is `src/shortcuts.rs` (`get_shortcuts()`). 
 ### Navigation
 
 - `Up` / `Down` / `Left` / `Right`: Move cursor
+- Mouse click: Move the cursor there (Edit and Glide). Select text with `Shift` + drag — some terminals use another key (`Option` in iTerm2, `Fn` in macOS Terminal). `mouse = false` in the config turns this off
 - `Ctrl+A`: Line start
 - `Ctrl+E`: Line end
 - `Alt+\` / `Ctrl+Home`: File top
@@ -227,6 +228,10 @@ status_bar_bg = "darkgray"
 status_bar_fg = "white"
 
 cursor_blink = true
+
+# Click to move the cursor while editing. Selecting text there then takes
+# Shift + drag. Set to false to leave the mouse to the terminal.
+mouse = true
 
 # Which mode you rest in: "edit" (default, type like nano) or "glide"
 # (navigate like vim). This is your home — every action returns here, not

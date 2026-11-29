@@ -2,7 +2,7 @@ use crate::action::Action;
 use crate::state::EditorState;
 use crate::state::key::{KeyCode, KeyModifiers};
 use crate::ui::Keymap;
-use crossterm::event::{Event, MouseEventKind};
+use crossterm::event::{Event, MouseButton, MouseEventKind};
 use std::io;
 use std::time::Duration;
 
@@ -54,6 +54,10 @@ pub fn map_event(editor: &EditorState, event: Event) -> InputEvent {
         Event::Mouse(mouse) => match mouse.kind {
             MouseEventKind::ScrollDown => InputEvent::Action(Action::Wheel(WHEEL_LINES)),
             MouseEventKind::ScrollUp => InputEvent::Action(Action::Wheel(-WHEEL_LINES)),
+            MouseEventKind::Down(MouseButton::Left) => InputEvent::Action(Action::Click {
+                column: mouse.column,
+                row: mouse.row,
+            }),
             _ => InputEvent::Ignore,
         },
         _ => InputEvent::Ignore,
@@ -165,12 +169,16 @@ mod tests {
         ));
     }
 
-    /// 1000 番は押下も報告する —— クリックで何かが起きてはいけない。
+    /// 左の押下だけがクリック。離した報告や他のボタンでは何も起きない。
     #[test]
-    fn a_click_is_ignored() {
+    fn only_a_left_press_is_a_click() {
         use crossterm::event::{MouseButton, MouseEventKind as K};
         let editor = EditorState::new(None);
-        for kind in [K::Down(MouseButton::Left), K::Up(MouseButton::Left)] {
+        assert!(matches!(
+            map_event(&editor, mouse(K::Down(MouseButton::Left))),
+            InputEvent::Action(Action::Click { .. })
+        ));
+        for kind in [K::Up(MouseButton::Left), K::Down(MouseButton::Right)] {
             assert!(matches!(
                 map_event(&editor, mouse(kind)),
                 InputEvent::Ignore

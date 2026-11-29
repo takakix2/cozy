@@ -1,5 +1,6 @@
 pub mod browse;
 pub mod buffer;
+mod click;
 pub mod clipboard;
 pub mod command;
 pub mod cursor;
@@ -13,6 +14,8 @@ pub mod replace;
 pub mod search;
 pub mod status;
 
+#[cfg(test)]
+mod click_test;
 #[cfg(test)]
 mod editor_test;
 #[cfg(test)]
@@ -582,6 +585,10 @@ pub fn reduce(editor: &mut EditorState, action: Action) -> EventResult {
             fetch_remote_images(editor);
             EventResult::Continue
         }
+        Action::Click { column, row } => {
+            click::handle_click(editor, column, row);
+            EventResult::Continue
+        }
         Action::Wheel(delta) => {
             if editor.mode == crate::state::EditorMode::View {
                 editor.glide_prefix = None;
@@ -593,7 +600,7 @@ pub fn reduce(editor: &mut EditorState, action: Action) -> EventResult {
                 crate::state::EditorMode::Edit | crate::state::EditorMode::Glide
             ) {
                 // 編集中はカーソルを動かす —— argotty の指のスワイプが以前から送っていた ↑/↓ と同じ。
-                // 端末のホイールはここへは来ない（端末に頼むのは読むモードの間だけ・`event_loop`）。
+                // 端末のホイールがここへ来るのは、`mouse` が有効でマウス報告を頼んでいる間（`event_loop`）。
                 let step = if delta.is_negative() {
                     Action::MoveUp
                 } else {

@@ -27,6 +27,9 @@ pub struct Config {
     pub status_bar_bg: Option<String>,
     pub status_bar_fg: Option<String>,
     pub cursor_blink: Option<bool>,
+    /// Click to move the cursor while editing (default on). The terminal then
+    /// hands the mouse to cozy there, so selecting text takes Shift + drag.
+    pub mouse: Option<bool>,
     /// Which mode you rest in. "edit" (default) = type like nano. "glide" =
     /// navigate like vim. Affects every action's return target, not just startup.
     pub default_mode: Option<String>,
@@ -81,6 +84,7 @@ impl Config {
             status_bar_bg: Some("darkgray".to_string()),
             status_bar_fg: Some("white".to_string()),
             cursor_blink: Some(true),
+            mouse: Some(true),
             keys: None,
             default_mode: None,
             load_warnings: Vec::new(),
@@ -215,6 +219,9 @@ pub struct EditorState {
     pub footer_visible_runtime: bool,
     /// Text display width (columns after subtracting line-number gutter); set by renderer
     pub text_display_width: usize,
+    /// Where the buffer was last drawn and how many columns the line numbers
+    /// took, set by the renderer — what turns a click back into a position.
+    pub text_area: Option<(ratatui::layout::Rect, u16)>,
     /// Pending prefix key in Glide mode (e.g. Some('g') while waiting for second 'g')
     pub glide_prefix: Option<char>,
     /// Digit accumulation buffer for Glide count prefix (e.g. "53" for 53j)
@@ -321,6 +328,11 @@ fn default_save_name(dir: &std::path::Path) -> String {
 }
 
 impl EditorState {
+    /// Whether a click moves the cursor (`mouse` in the config, default on).
+    pub(crate) fn mouse_enabled(&self) -> bool {
+        self.config.mouse.unwrap_or(true)
+    }
+
     #[cfg(test)]
     pub fn new(filename: Option<String>) -> Self {
         Self::new_with_config_dir(filename, None)
@@ -464,6 +476,7 @@ impl EditorState {
             soft_wrap: true,
             footer_visible_runtime: true,
             text_display_width: 0,
+            text_area: None,
             glide_prefix: None,
             glide_count: String::new(),
             register: Register::default(),

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.2.39
+
+### Added
+
+- **Click to move the cursor** while editing (Edit and Glide). On by default; `mouse = false` in the config turns it off. A click on the line numbers goes to the start of that row, a click past the end of a line to its end, and a click below the file to the last line.
+- **`Action::Click { column, row }`** — for hosts that embed cozy and want to deliver taps themselves. cozy asks nothing of an embedding host's terminal.
+
+### Fixed
+
+- **Inside tmux, the first key is no longer lost when the terminal outside tmux does not answer** (for example a detached session). The startup check now asks the outer terminal, the same way the image query does, instead of being answered by tmux itself.
+
+### Changed
+
+- **No more prebuilt binaries for Intel Macs.** Releases carry Apple Silicon and Linux (x86_64, arm64) builds. On an Intel Mac, `cargo install cozy` still works.
+- **Selecting text with the mouse while editing now takes Shift + drag** (some terminals use another key), because the terminal hands the mouse to cozy there. The reading views — Markdown preview, Help and `czv` — are unchanged: a plain drag still selects. While editing, the wheel moves the cursor.
+
 ## v0.2.38
 
 ### Added

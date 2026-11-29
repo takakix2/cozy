@@ -17,6 +17,8 @@ pub enum Action {
     // マウスホイール（＋ argotty の指のスワイプ）: 読むモードの**表示位置**を N 行送る（負で上）。
     // 現在行のハイライトは文書の同じ行に残り、画面から出るときだけ端で押される（vim の `Ctrl-E`/`Ctrl-Y`）。
     Wheel(isize),
+    // 左クリック: その画面位置（0 始まりのセル）へカーソルを移す。編集と Glide だけで効く。
+    Click { column: u16, row: u16 },
     // Markdown プレビューの `i`: 文書に出てくる URL の画像を取りに行く（feature `remote-images`）。
     // ⭐ プレビューを描くだけでは通信しない —— 外へ出るのはこの Action のときだけ。
     FetchRemoteImages,

@@ -320,6 +320,14 @@ mod tests {
         Some(ImageSource::File(PathBuf::from(p)))
     }
 
+    /// 絶対パスの解決は `COZY_SANDBOX_ROOT` を読む —— `file_io` の検体がそれを敷いている間に
+    /// 走ると `<root>/tmp/x.png` になる。env を差し替える側と同じロックを取る。
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        crate::file_io::HOME_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn resolve_is_relative_to_the_doc_dir() {
         let doc = Path::new("/home/u/notes");
@@ -331,6 +339,7 @@ mod tests {
 
     #[test]
     fn absolute_paths_pass_through() {
+        let _env = env_lock();
         assert_eq!(
             resolve(Some(Path::new("/home/u/notes")), "/tmp/x.png"),
             file("/tmp/x.png")
@@ -362,6 +371,7 @@ mod tests {
 
     #[test]
     fn no_doc_dir_means_only_absolute_resolves() {
+        let _env = env_lock();
         assert_eq!(resolve(None, "img/a.png"), None);
         assert_eq!(resolve(None, "/tmp/x.png"), file("/tmp/x.png"));
     }

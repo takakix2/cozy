@@ -16,6 +16,46 @@ use std::time::Duration;
 const WHEEL_ON: &[u8] = b"\x1b[?1007h";
 pub(crate) const WHEEL_OFF: &[u8] = b"\x1b[?1007l";
 
+/// Button reporting (`1000`) in SGR form (`1006`), asked for only while editing
+/// and only with `mouse` on, so that a click can move the cursor. The terminal
+/// keeps Shift + drag for its own selection.
+const CLICK_ON: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+pub(crate) const CLICK_OFF: &[u8] = b"\x1b[?1006l\x1b[?1000l";
+
+/// What is currently asked of the terminal about the mouse.
+#[derive(Clone, Copy, PartialEq)]
+enum MouseRequest {
+    Nothing,
+    Wheel,
+    Click,
+}
+
+impl MouseRequest {
+    fn for_editor(editor: &EditorState) -> Self {
+        match editor.mode {
+            EditorMode::Edit | EditorMode::Glide if editor.mouse_enabled() => Self::Click,
+            ref mode if wants_wheel(mode) => Self::Wheel,
+            _ => Self::Nothing,
+        }
+    }
+
+    fn on(self) -> &'static [u8] {
+        match self {
+            Self::Nothing => b"",
+            Self::Wheel => WHEEL_ON,
+            Self::Click => CLICK_ON,
+        }
+    }
+
+    fn off(self) -> &'static [u8] {
+        match self {
+            Self::Nothing => b"",
+            Self::Wheel => WHEEL_OFF,
+            Self::Click => CLICK_OFF,
+        }
+    }
+}
+
 /// How long the loop waits for a key. Normally a second (the idle swap write and
 /// the cursor blink run on it); while Browse is still indexing in the background,
 /// a fifth of one, so the `indexing N` count and the newly found entries show up
@@ -57,9 +97,8 @@ fn browse_is_indexing(editor: &EditorState) -> bool {
             .is_some_and(|tree| tree.is_indexing())
 }
 
-/// The modes a wheel scrolls (↑/↓ → `Action::Wheel`). Elsewhere the terminal
-/// keeps the wheel for its own scrollback. The mouse stays with the terminal
-/// everywhere, so text can always be selected.
+/// The reading modes a wheel scrolls (↑/↓ → `Action::Wheel`). The mouse stays
+/// with the terminal there, so text can be selected with a plain drag.
 fn wants_wheel(mode: &EditorMode) -> bool {
     matches!(
         mode,
@@ -71,13 +110,13 @@ pub fn run<W: Write>(
     terminal: &mut Terminal<HostBackend<W>>,
     editor: &mut EditorState,
     event_src: &mut dyn EventSource,
-    report_wheel: bool,
+    real_terminal: bool,
 ) -> io::Result<()> {
-    let mut wheel_on = false;
-    let result = run_loop(terminal, editor, event_src, report_wheel, &mut wheel_on);
-    if wheel_on {
+    let mut asked = MouseRequest::Nothing;
+    let result = run_loop(terminal, editor, event_src, real_terminal, &mut asked);
+    if asked != MouseRequest::Nothing {
         let backend = terminal.backend_mut();
-        let _ = backend.write_all(WHEEL_OFF);
+        let _ = backend.write_all(asked.off());
         let _ = Write::flush(backend);
     }
     result
@@ -87,18 +126,23 @@ fn run_loop<W: Write>(
     terminal: &mut Terminal<HostBackend<W>>,
     editor: &mut EditorState,
     event_src: &mut dyn EventSource,
-    report_wheel: bool,
-    wheel_on: &mut bool,
+    real_terminal: bool,
+    asked: &mut MouseRequest,
 ) -> io::Result<()> {
     let mut needs_redraw = true;
     let mut seen_fetches = fetch_generation();
     loop {
-        let want = report_wheel && wants_wheel(&editor.mode);
-        if want != *wheel_on {
+        let want = if real_terminal {
+            MouseRequest::for_editor(editor)
+        } else {
+            MouseRequest::Nothing
+        };
+        if want != *asked {
             let backend = terminal.backend_mut();
-            backend.write_all(if want { WHEEL_ON } else { WHEEL_OFF })?;
+            backend.write_all(asked.off())?;
+            backend.write_all(want.on())?;
             Write::flush(backend)?;
-            *wheel_on = want;
+            *asked = want;
         }
         if needs_redraw {
             terminal.draw(|f| {
@@ -220,7 +264,15 @@ mod tests {
         }
     }
 
-    fn bytes_written(mode: EditorMode, report_wheel: bool) -> Vec<u8> {
+    fn bytes_written(mode: EditorMode, real_terminal: bool) -> Vec<u8> {
+        bytes_written_with_mouse(mode, real_terminal, None)
+    }
+
+    fn bytes_written_with_mouse(
+        mode: EditorMode,
+        real_terminal: bool,
+        mouse: Option<bool>,
+    ) -> Vec<u8> {
         let mut out = Vec::new();
         {
             let backend = HostBackend::new(&mut out, Some((40, 10)));
@@ -232,8 +284,10 @@ mod tests {
             )
             .unwrap();
             let mut editor = EditorState::new(None);
+            // The test machine's own `config.toml` must not decide.
+            editor.config.mouse = mouse;
             editor.enter_mode(mode);
-            let _ = run(&mut terminal, &mut editor, &mut Fails, report_wheel);
+            let _ = run(&mut terminal, &mut editor, &mut Fails, real_terminal);
         }
         out
     }
@@ -250,38 +304,34 @@ mod tests {
         assert!(on < off);
     }
 
-    /// 読むモードでもマウスは端末に残す（ドラッグで選んでコピーできるように）——
-    /// マウス報告（`1000`/`1002`/`1003`/`1006`）はどのモードでも頼まない。
+    /// 読むモードではマウスを端末に残す（素のドラッグで選んでコピーできるように）。
     #[test]
-    fn no_mode_takes_the_mouse_from_the_terminal() {
-        for mode in [
-            EditorMode::Help,
-            EditorMode::Markdown,
-            EditorMode::View,
-            EditorMode::Edit,
-        ] {
+    fn a_reading_mode_never_takes_the_mouse() {
+        for mode in [EditorMode::Help, EditorMode::Markdown, EditorMode::View] {
             let out = bytes_written(mode, true);
-            for report in [
-                &b"\x1b[?1000h"[..],
-                b"\x1b[?1002h",
-                b"\x1b[?1003h",
-                b"\x1b[?1006h",
-            ] {
-                assert_eq!(
-                    find(&out, report),
-                    None,
-                    "{mode:?} がマウス報告 {:?} を頼んだ",
-                    String::from_utf8_lossy(report)
-                );
-            }
+            assert_eq!(find(&out, b"\x1b[?1000h"), None);
         }
     }
 
-    /// 対照: 編集のモードでは頼まない（マウスでの文字の選択を端末に残す）。
+    /// 編集と Glide はクリックを頼み、抜けるときに返す。移動の報告（`1002`/`1003`）は頼まない。
     #[test]
-    fn an_editing_mode_leaves_the_mouse_to_the_terminal() {
-        let out = bytes_written(EditorMode::Edit, true);
-        assert_eq!(find(&out, WHEEL_ON), None);
+    fn an_editing_mode_asks_for_clicks_and_gives_them_back() {
+        for mode in [EditorMode::Edit, EditorMode::Glide] {
+            let out = bytes_written(mode, true);
+            let on = find(&out, CLICK_ON).expect("クリックを頼んでいない");
+            let off = find(&out, CLICK_OFF).expect("抜けるときに解除していない");
+            assert!(on < off);
+            assert_eq!(find(&out, b"\x1b[?1002h"), None);
+            assert_eq!(find(&out, b"\x1b[?1003h"), None);
+            assert_eq!(find(&out, WHEEL_ON), None);
+        }
+    }
+
+    /// `mouse = false` なら、編集中もマウスは端末の物。
+    #[test]
+    fn mouse_off_leaves_the_mouse_to_the_terminal() {
+        let out = bytes_written_with_mouse(EditorMode::Edit, true, Some(false));
+        assert_eq!(find(&out, b"\x1b[?1000h"), None);
     }
 
     /// Records how long each poll was asked to wait; the second poll ends the loop.
@@ -348,10 +398,12 @@ mod tests {
         assert_eq!(waits, vec![IDLE_WAIT, IDLE_WAIT]);
     }
 
-    /// 対照: 埋め込み（`report_wheel = false`）では読むモードでも頼まない。
+    /// 対照: 埋め込み（`real_terminal = false`）には何も頼まない。
     #[test]
     fn an_embedding_host_is_never_asked() {
         let out = bytes_written(EditorMode::Help, false);
         assert_eq!(find(&out, WHEEL_ON), None);
+        let out = bytes_written(EditorMode::Edit, false);
+        assert_eq!(find(&out, CLICK_ON), None);
     }
 }

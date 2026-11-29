@@ -21,6 +21,10 @@ status_bar_fg = "white"
 
 cursor_blink = true
 
+# Click to move the cursor while editing. Selecting text there then takes
+# Shift + drag. Set to false to leave the mouse to the terminal.
+mouse = true
+
 # Resting mode after actions: "edit" or "glide".
 default_mode = "edit"
 

@@ -588,6 +588,9 @@ fn take_digits(it: &mut std::iter::Peekable<std::str::Chars>) -> String {
 /// 本番の問い合わせも DSR で締める作りなので、答える端末ならスレッドは必ず抜ける。
 /// ⚠️ 答えない端末で待つ [`ANSWER_WAIT`] の間に打たれたキーは、こちらの read が読む（窓が 2 秒＋置き去り
 /// から数百 ms に縮むだけ）。
+///
+/// ⚠️ tmux の中では**素の DSR に tmux 自身が答える**が、本番の問い合わせは passthrough で外側の端末へ
+/// 行く。∴ 確かめる DSR も同じ道で外側へ出す（`#29`・外側が黙る切り離したセッションで最初の入力が消えた）。
 pub(crate) fn query_picker() -> Option<Picker> {
     if !terminal_answers(ANSWER_WAIT) {
         return None;
@@ -603,8 +606,13 @@ const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 fn terminal_answers(wait: std::time::Duration) -> bool {
     use std::io::Write;
     let mut stdout = io::stdout();
+    let env = |name| std::env::var(name).unwrap_or_default();
+    let in_tmux = is_tmux(&env("TERM"), &env("TERM_PROGRAM"));
+    if in_tmux {
+        allow_tmux_passthrough();
+    }
     if stdout
-        .write_all(b"\x1b[5n")
+        .write_all(status_question(in_tmux))
         .and_then(|()| stdout.flush())
         .is_err()
     {
@@ -643,6 +651,35 @@ fn terminal_answers(wait: std::time::Duration) -> bool {
 #[cfg(not(unix))]
 fn terminal_answers(_wait: std::time::Duration) -> bool {
     true
+}
+
+/// ratatui-image と同じ見分け方 —— あちらが passthrough で問う場面を、こちらも同じに数える。
+#[cfg(any(unix, test))]
+fn is_tmux(term: &str, term_program: &str) -> bool {
+    term.starts_with("tmux") || term_program == "tmux"
+}
+
+/// DSR。tmux の中では passthrough に包み、外側の端末に答えさせる。
+#[cfg(any(unix, test))]
+fn status_question(in_tmux: bool) -> &'static [u8] {
+    if in_tmux {
+        b"\x1bPtmux;\x1b\x1b[5n\x1b\\"
+    } else {
+        b"\x1b[5n"
+    }
+}
+
+/// passthrough を許す（ratatui-image が本番の問い合わせの直前にするのと同じ設定）。
+/// 失敗しても進む: 3.3 より前の tmux にはこの設定が無く、passthrough は常に通る。
+#[cfg(unix)]
+fn allow_tmux_passthrough() {
+    use std::process::{Command, Stdio};
+    let _ = Command::new("tmux")
+        .args(["set", "-p", "allow-passthrough", "on"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// `ESC [ <数字> n` が在るか（前に打鍵などが混ざっていてもよい）。
@@ -1117,6 +1154,13 @@ mod tests {
     #[test]
     fn dsr_reply_detection() {
         assert!(contains_dsr_reply(b"\x1b[0n"));
+        // `#29`: tmux の中では外側の端末へ出す。外では素のまま。
+        assert!(is_tmux("tmux-256color", ""));
+        assert!(is_tmux("screen", "tmux"));
+        assert!(!is_tmux("xterm-256color", "ghostty"));
+        assert!(!is_tmux("screen", ""));
+        assert_eq!(status_question(false), b"\x1b[5n");
+        assert_eq!(status_question(true), b"\x1bPtmux;\x1b\x1b[5n\x1b\\");
         assert!(contains_dsr_reply(b"\x1b[3n")); // 「不調」も返事は返事（答える端末）
         assert!(contains_dsr_reply(b"jk\x1b[0n")); // 打鍵が前に混ざる
         assert!(contains_dsr_reply(b"\x1b[?62;4c\x1b[0n")); // 別の返事の後ろ
