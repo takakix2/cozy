@@ -1,8 +1,8 @@
 [package]
 name = "cozy"
-version = "0.2.39"
+version = "0.2.40"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.90"
 description = "A Comfort First terminal editor and pager: type like nano, navigate like vim"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/takakix2/cozy"
@@ -56,13 +56,12 @@ atomicwrites = "0.4.4"
 # 🚨 `avif` は入れない —— image 0.25 の `avif` は**書く側**（rav1e エンコーダ）で、読むのは
 # `avif-native`（dav1d・C ライブラリ）。入れても AVIF は開けず、エンコーダだけが乗っていた。
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico", "bmp"], optional = true }
-# AVIF は image の外で読む（`#21`）—— zenavif は `rav1d-safe`（dav1d の Rust 移植・unsafe もアセンブリも無し）。
-# ⭐ C も nasm も要らない ＝ 配布物の「`-sys` が無い」前提を崩さない。
-# ⚠️ `avif-decode` は x86 で rav1d のアセンブリ版を引き nasm が必須なので採らない。
-zenavif = { version = "0.1.6", optional = true }
-zenpixels-convert = { version = "0.2", optional = true }
-# 格子（タイル）の AVIF の並びを訊くためだけに使う（zenavif が内部で使っている物と同じ）。
-zenavif-parse = { version = "0.6", optional = true }
+# AVIF は image の外で読む（`#21`・src/imageview/avif.rs）—— AV1 の復号だけを re_rav1d（dav1d の Rust 移植
+# rav1d の写し・BSD-2-Clause）に任せ、箱と色は自前。本家の rav1d 1.1.0 にしない理由は avif.rs の頭。
+# 🚨 `default-features = false` を外さない —— 既定の `asm` は x86 で nasm、ARM で C のコンパイラが要る。
+# 🚨 zenavif / rav1d-safe に戻さない —— AGPL-3.0 か有料で、cozy の MIT OR Apache-2.0 と合わない
+# （戻すと tests/licenses.rs が赤になる）。
+re_rav1d = { version = "0.1.3", default-features = false, features = ["bitdepth_8", "bitdepth_16"], optional = true }
 fast_image_resize = { version = "6", optional = true }
 ratatui-image = { version = "11", default-features = false, features = ["crossterm"], optional = true }
 
@@ -89,7 +88,7 @@ clipboard = ["dep:arboard"]
 imageview = ["dep:image", "dep:fast_image_resize", "dep:ratatui-image", "dep:libc"]
 # AVIF を読む（`#21`）。⚠️ `imageview` に混ぜない —— 埋め込み（argotty）は `imageview` だけを名指しで
 # 立てるので、混ぜると**モバイルのアプリに黙ってデコーダが乗る**。載せるかはホストが選ぶ。
-avif = ["imageview", "dep:zenavif", "dep:zenpixels-convert", "dep:zenavif-parse"]
+avif = ["imageview", "dep:re_rav1d"]
 # Markdown プレビューで URL の画像を `i` で取りに行く（`curl` を呼ぶ・依存は増えない）。
 # ⚠️ `imageview` に混ぜない —— 埋め込み（argotty）は `imageview` だけを名指しで立てるので、
 # 混ぜるとモバイルのアプリが外へ通信する口を黙って持つ。載せるかはホストが選ぶ。

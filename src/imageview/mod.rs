@@ -13,6 +13,8 @@
 //! Sixel を見つけるのと同じ線。xterm.js の addon-image は SET を実装している
 //! （`_xtermGraphicsAttributes`・上限 4096）し、本物の xterm も同じ作法を受ける。
 
+#[cfg(feature = "avif")]
+mod avif;
 #[cfg(feature = "remote-images")]
 pub(crate) mod fetch;
 pub(crate) mod inline;
@@ -118,11 +120,16 @@ fn is_avif(head: &[u8]) -> bool {
 }
 
 /// バイト列を絵にする —— どの入口（ファイル・パイプ・Markdown 内）もここを通る。
-/// ⚠️ AVIF は `image` では読めない（`Cargo.toml` の `image` の項）ので、先に分けて zenavif へ。
+/// ⚠️ AVIF は `image` では読めない（`Cargo.toml` の `image` の項）ので、先に分けて [`avif`] へ。
 pub(crate) fn decode_bytes(bytes: &[u8]) -> io::Result<DynamicImage> {
     #[cfg(feature = "avif")]
     if is_avif(bytes) {
-        return decode_avif(bytes);
+        return avif::decode(bytes).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("cannot decode AVIF: {e}"),
+            )
+        });
     }
     ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()?
@@ -133,37 +140,6 @@ pub(crate) fn decode_bytes(bytes: &[u8]) -> io::Result<DynamicImage> {
                 format!("cannot decode image: {e}"),
             )
         })
-}
-
-/// AVIF を zenavif（純 Rust の AV1 デコーダ）で読む。
-/// 📏 1350×1920 で 1 枚 0.3〜0.65 秒（release）—— C の dav1d の 2〜3 倍遅い。
-/// 1 枚開くには気にならないが、フォルダナビで連打すると待つ。
-///
-/// 🚨 **格子（タイル）の並びが当て推量になった物は読まない。** zenavif-parse 0.6.2 は格子の
-/// 並びの記述（`grid` アイテムの中身）を読まず、「全体 ÷ タイル」で並びを出す —— 割り切れない
-/// （端のタイルがはみ出す・規格が許す形）と **N 行 × 1 列の縦積み**に落ち、出力の寸法を 0 にする。
-/// 📏 Apple の ImageIO が 2188×1674 を 512 のタイルで書いた物は 512×10240 の縦積みで返った
-/// （エラーにならない）。∴ 化けた絵を出すより「読めない」と言う（壊れた画像と同じく、czv は理由を 1 行出して rc=1 で終わる）。
-#[cfg(feature = "avif")]
-fn decode_avif(bytes: &[u8]) -> io::Result<DynamicImage> {
-    use zenpixels_convert::PixelBufferConvertTypedExt;
-    let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
-    if let Ok(parser) = zenavif_parse::AvifParser::from_bytes(bytes)
-        && let Some(grid) = parser.grid_config()
-        && (grid.output_width == 0 || grid.output_height == 0)
-    {
-        return Err(invalid(format!(
-            "cannot decode AVIF: tiled image whose layout cannot be read ({} tiles)",
-            parser.grid_tile_count()
-        )));
-    }
-    let px = zenavif::decode(bytes).map_err(|e| invalid(format!("cannot decode AVIF: {e:?}")))?;
-    let rgb = px.to_rgb8();
-    let s = rgb.as_slice();
-    let (w, h) = (s.width(), s.rows());
-    image::RgbImage::from_raw(w, h, s.contiguous_bytes().into_owned())
-        .map(DynamicImage::ImageRgb8)
-        .ok_or_else(|| invalid("cannot decode AVIF: buffer of the wrong size".to_string()))
 }
 
 /// `czv` の起動引数から「絵か・文章か」を決める。
@@ -1130,24 +1106,27 @@ mod tests {
         assert_eq!(img.dimensions(), (520, 8));
     }
 
-    /// 割り切れない格子（1030 幅を 512 のタイルで・Apple の ImageIO が書いた物）は、化けた
-    /// 縦積みの絵ではなく「読めない」になる（`decode_avif` の 🚨）。
-    /// ⭐ 上流が並びの記述を読むようになったら、ここは「1030×4 で読める」に書き換える。
+    /// 割り切れない格子（1030 幅を 512 のタイルで・Apple の ImageIO が書いた物）を、記述どおりに
+    /// 並べて読む（前の部品は並びを読まず 512×1536 の縦積みで返したので、断っていた）。
     #[cfg(feature = "avif")]
     #[test]
-    fn a_tiled_avif_whose_layout_is_guessed_is_refused_not_garbled() {
+    fn a_tiled_avif_is_put_together_as_its_layout_says() {
         const GRID: &[u8] = include_bytes!("testdata/apple-grid-1030x4.avif");
-        // 前提: 上流は今もこれを縦積み（出力の寸法 0）として推している —— 外れたら上の ⭐ の出番。
-        let parser = zenavif_parse::AvifParser::from_bytes(GRID).unwrap();
-        let grid = parser.grid_config().expect("格子の AVIF");
-        assert_eq!((grid.columns, grid.output_width), (1, 0));
-        // 守りが無ければ zenavif はこれを 512×1536 の縦積みの絵として返す（対照）。
-        let raw = zenavif::decode(GRID).unwrap();
-        assert_ne!((raw.width(), raw.height()), (1030, 4));
-
-        let err = decode_bytes(GRID).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        assert!(err.to_string().contains("tiled"), "{err}");
+        let img = decode_bytes(GRID).expect("読める");
+        assert_eq!(img.dimensions(), (1030, 4));
+        // 継ぎ目（x = 512）の前後と中ほど。値は Apple でも rav1d でもない部品（libavif）の答え。
+        for (x, want) in [
+            (300, [36, 34, 47]),
+            (511, [50, 46, 60]),
+            (512, [46, 44, 55]),
+        ] {
+            let got = img.get_pixel(x, 2).0;
+            let near = got
+                .iter()
+                .zip(want)
+                .all(|(g, w): (_, u8)| g.abs_diff(w) <= 2);
+            assert!(near, "x = {x}: {got:?}");
+        }
     }
 
     /// DSR の返事（`ESC [ <数字> n`）を見分ける —— 前置きの混入・別の返事・途中で切れた物。

@@ -19,7 +19,8 @@ publish-jobs = ["homebrew"]
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
 # Extra files to ship in the archive. Someone installing a prebuilt binary never
 # sees the crate tarball, so the sample config has to travel with it.
-include = ["README.ja.md", "config.example.toml"]
+# The notices: most of the parts linked into the binary ask that their license text go with it.
+include = ["README.ja.md", "config.example.toml", "THIRD-PARTY-NOTICES.md"]
 # Where the shell installer puts the binary. Not CARGO_HOME: the audience for a
 # prebuilt binary is the one without a Rust toolchain.
 install-path = "~/.local/bin"

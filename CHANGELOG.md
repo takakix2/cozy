@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.2.40
+
+### Changed
+
+- **AVIF is decoded by parts whose license fits cozy's.** The decoder used since v0.2.38 (`zenavif` with `rav1d-safe`) is AGPL-3.0 or commercial, which does not go with cozy's MIT OR Apache-2.0. AV1 is now decoded by `re_rav1d` (BSD-2-Clause, a copy of the Rust port of dav1d) and cozy reads the file format itself. Still no C library and no assembler. A test now fails when a dependency allows nothing but a GPL-family license.
+- A 2188×1674 AVIF picture opens in about 60% of the time it took; small ones are as fast as before or faster.
+- **Transparent AVIF images keep their transparency**, as transparent PNG images do. It used to be dropped.
+- **`rust-version` is now 1.90.** It said 1.88, but the dependencies did not build with that.
+
+### Added
+
+- **Tiled AVIF images open**, such as the ones macOS writes for pictures larger than 512 pixels. They used to be refused. One whose description does not match its tiles is still refused instead of being put together by guessing.
+
+- **Release archives carry `THIRD-PARTY-NOTICES.md`**, the license texts of the parts built into `cozy` and `czv`.
+
+### Fixed
+
+- AVIF images that say they are to be rotated, mirrored or cropped are shown that way.
+
 ## v0.2.39
 
 ### Added
