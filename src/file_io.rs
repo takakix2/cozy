@@ -5,6 +5,9 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(any(windows, test))]
+mod replace;
+
 pub(crate) enum StartupDocument {
     Empty,
     Stdin {
@@ -408,8 +411,10 @@ pub fn open_file(editor: &mut EditorState, path: &str) -> io::Result<()> {
 ///    **リンク先がまだ無くても**（消した直後・dotfiles リポ未 clone）リンクは潰さない。
 /// 2. 通常は**不可分に置換**（tmp を隣に書く → fsync → 親ディレクトリも fsync → rename）。
 ///    元ファイルの mode は rename の**前に**一時ファイルへ移すので、権限の緩い瞬間が無い。
+///    Windows で在るファイルを置き換えるときだけは rename ではなく `ReplaceFileW`（[`replace`]）。
 /// 3. **置換してはいけない/できない**ときは、その場書き + `fsync` に落ちる（nano と同じ）:
 ///    - ハードリンクが張られている（`st_nlink > 1`）——rename は別 inode になり、リンクが切れる。
+///      Windows でも同じ。**数が分からなかったとき**もこちらに入れる（`replaceable`）。
 ///    - 親ディレクトリに書込権が無い（ファイルは書けるがディレクトリは書けない。`/etc` 等）
 ///      ——rename にはディレクトリの書込権が要るので失敗する。
 fn write_buffer(editor: &EditorState, target: &std::path::Path, context: &str) -> io::Result<()> {
@@ -455,7 +460,15 @@ fn write_buffer(editor: &EditorState, target: &std::path::Path, context: &str) -
         ));
     }
 
-    if replaceable(existing.as_ref()) {
+    let links = link_count(&real, existing.as_ref());
+    // Windows の rename は、在るファイルの権利・属性・ストリームを黙って落とす。在るときは別の道
+    // （その場書きへ落ちるのも、その中で済ませる）。
+    #[cfg(windows)]
+    if matches!(links, Ok(1)) {
+        return replace::save(&real, &buffer_bytes(editor)?, replace::replace_file)
+            .map_err(|e| annotate(e, context));
+    }
+    if replaceable(links) {
         match write_atomically(editor, &real, existing.as_ref()) {
             Ok(()) => return Ok(()),
             // ディレクトリに書込権が無いと rename できない。ファイル自体は書けることが
@@ -558,16 +571,48 @@ pub(crate) fn is_read_only(meta: &std::fs::Metadata) -> bool {
     meta.permissions().readonly()
 }
 
-#[cfg(unix)]
-fn replaceable(existing: Option<&std::fs::Metadata>) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    // 新規ファイル（None）は置換して構わない。既存はリンク数で判断する。
-    existing.map(|m| m.nlink() <= 1).unwrap_or(true)
+/// 置き換えて（rename で）よいか。切れて困るハードリンクが**無いと分かった**ときだけ `true`。
+///
+/// 🚨 **分からなかった（`Err`）ときは置き換えない** —— その場に書く。置き換えてしまうと、
+/// リンクが切れたことに誰も気づかない（保存は成功と出て、もう片方の名前だけが古いまま残る）。
+/// その場書きで失うのは不可分性だけで、困るのは書いている最中に落ちたとき。起きれば分かる。
+fn replaceable(links: io::Result<u64>) -> bool {
+    links.is_ok_and(|n| n <= 1)
 }
 
-#[cfg(not(unix))]
-fn replaceable(_existing: Option<&std::fs::Metadata>) -> bool {
-    true
+/// このファイルを指す名前の数。まだ無いファイルは 0。
+#[cfg(unix)]
+fn link_count(_real: &Path, existing: Option<&std::fs::Metadata>) -> io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(existing.map_or(0, |m| m.nlink()))
+}
+
+/// 📌 標準の `MetadataExt::number_of_links` は安定版に無い（`windows_by_handle`・rust#63010）ので、
+/// 同じ API（`GetFileInformationByHandle`）を `winapi-util` から呼ぶ（`ignore` 経由で前から居る crate）。
+///
+/// ⚠️ 中身を読む権利は求めない（`access_mode(0)`）—— 要るのは属性だけで、ほかのプログラムが
+/// 読み書きを独占しているファイルでも数えられる。
+#[cfg(windows)]
+fn link_count(real: &Path, _existing: Option<&std::fs::Metadata>) -> io::Result<u64> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let file = match std::fs::OpenOptions::new().access_mode(0).open(real) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    match winapi_util::file::information(&file)?.number_of_links() {
+        // 名前で開けたのに 0 本 ＝ ファイルシステムが数を答えていない。
+        0 => Err(io::Error::other("the link count is not reported")),
+        n => Ok(n),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn link_count(_real: &Path, existing: Option<&std::fs::Metadata>) -> io::Result<u64> {
+    match existing {
+        None => Ok(0),
+        Some(_) => Err(io::ErrorKind::Unsupported.into()),
+    }
 }
 
 /// バッファを**バイト列として**書き下す。行の区切りと、末尾の終端はここでだけ決まる。
@@ -1241,6 +1286,93 @@ mod write_buffer_tests {
 ///
 /// ⭐ そして肝心の「壊れないこと」は**バイト列で**確かめる。画面側の assert では捕まらない
 /// —— 事故は「画面が空に見える」ことではなく「保存でファイルが縮む」ことだった。
+/// ハードリンクの扱い。⭐ **どの OS でも同じテストが走る**（`write_buffer_tests` は unix だけ）。
+#[cfg(test)]
+mod hard_links {
+    use super::*;
+    use crate::state::{EditorState, TextBuffer};
+    use std::fs;
+
+    pub(super) fn scratch(name: &str) -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::Builder::new()
+            .prefix(&format!("cozy_links_test_{name}_"))
+            .tempdir()
+            .unwrap();
+        let base = tmp.path().to_path_buf();
+        (tmp, base)
+    }
+
+    pub(super) fn save_to(path: &Path, lines: &[&str]) {
+        let mut editor = EditorState::new(None);
+        editor.buffer = TextBuffer::from_lines(lines.iter().map(|s| s.to_string()).collect());
+        write_buffer(&editor, path, "test").unwrap();
+    }
+
+    fn links(path: &Path) -> u64 {
+        link_count(path, fs::metadata(path).ok().as_ref()).unwrap()
+    }
+
+    /// ファイルそのものの番号（名前が変わっても同じ・置き換えると変わる）。
+    pub(super) fn identity(path: &Path) -> u64 {
+        #[cfg(unix)]
+        return std::os::unix::fs::MetadataExt::ino(&fs::metadata(path).unwrap());
+        #[cfg(windows)]
+        return winapi_util::file::information(File::open(path).unwrap())
+            .unwrap()
+            .file_index();
+    }
+
+    /// 編集は、もう片方の名前からも読めなければならない。前より短い中身にして、
+    /// 古い尻尾が残らないことも見る。
+    #[test]
+    fn saving_a_hard_linked_file_reaches_its_other_name() {
+        let (_tmp, dir) = scratch("linked");
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        fs::write(&a, "a longer first version\n").unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        assert_eq!(links(&a), 2);
+
+        save_to(&a, &["new"]);
+
+        assert_eq!(fs::read_to_string(&b).unwrap(), "new\n");
+        assert_eq!(fs::read_to_string(&a).unwrap(), "new\n");
+        assert_eq!((links(&a), links(&b)), (2, 2), "リンクが切れた");
+    }
+
+    /// リンクの無いファイルは、今までどおり置き換わる（その場書きに落ちていない）。
+    #[test]
+    fn saving_an_unlinked_file_still_replaces_it() {
+        let (_tmp, dir) = scratch("single");
+        let path = dir.join("note.md");
+        fs::write(&path, "old\n").unwrap();
+        assert_eq!(links(&path), 1);
+        let before = identity(&path);
+
+        save_to(&path, &["new"]);
+
+        assert_ne!(identity(&path), before, "その場書きに落ちている");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+        assert_eq!(links(&path), 1);
+    }
+
+    #[test]
+    fn only_a_count_that_is_known_to_be_harmless_allows_replacing() {
+        assert!(replaceable(Ok(0)), "新規ファイル");
+        assert!(replaceable(Ok(1)));
+        assert!(!replaceable(Ok(2)));
+        assert!(
+            !replaceable(Err(io::ErrorKind::PermissionDenied.into())),
+            "数が分からないのに置き換えている"
+        );
+    }
+
+    #[test]
+    fn a_file_that_does_not_exist_yet_has_no_links() {
+        let (_tmp, dir) = scratch("missing");
+        assert_eq!(links(&dir.join("new.txt")), 0);
+    }
+}
+
 #[cfg(test)]
 mod refusing_unreadable_files {
     use super::*;

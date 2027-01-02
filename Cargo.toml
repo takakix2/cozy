@@ -1,6 +1,6 @@
 [package]
 name = "cozy"
-version = "0.2.40"
+version = "0.2.41"
 edition = "2024"
 rust-version = "1.90"
 description = "A Comfort First terminal editor and pager: type like nano, navigate like vim"
@@ -68,6 +68,14 @@ ratatui-image = { version = "11", default-features = false, features = ["crosste
 # XTSMGRAPHICS の交渉（fd 0 の poll/read・unix だけ。他の面では交渉せず 256 色へ落ちる）。
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
+
+# ハードリンクの数（src/file_io.rs）。標準の同じ物は安定版にまだ無い。`ignore` 経由で lock には既に居る版。
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+# 性質を残した置き換え（src/file_io/replace.rs の `ReplaceFileW`）と、その一時フォルダ。どちらも
+# `atomicwrites` と `winapi-util` が前から引いている版。
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+tempfile = "3"
 
 [dev-dependencies]
 # Only the tests copied from ratatui-markdown (src/vendor) use it.

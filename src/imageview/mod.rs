@@ -390,7 +390,7 @@ fn view_loop<W: io::Write>(
                 }
             };
             match ev {
-                Event::Key(key) => {
+                Event::Key(key) if crate::input::is_key_down(&key) => {
                     let ctrl_c = key.modifiers.contains(KeyModifiers::CONTROL)
                         && key.code == KeyCode::Char('c');
                     match key.code {
@@ -972,6 +972,64 @@ fn render_footer(f: &mut Frame, v: &Viewer, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 離した知らせも届く端末（Windows）で、`→` は 1 枚だけ進み、`z` は 1 回だけ切り替わる。
+    #[test]
+    fn letting_go_of_a_key_does_not_count_as_another_press() {
+        use crossterm::event::{KeyEvent, KeyEventKind};
+
+        /// キーごとに「押した・離した」をひと組で渡す。
+        struct Keys(Vec<KeyCode>, Option<KeyCode>);
+        impl crate::input::EventSource for Keys {
+            fn poll(&mut self, timeout: std::time::Duration) -> io::Result<bool> {
+                Ok(!timeout.is_zero() || self.1.is_some())
+            }
+            fn read(&mut self) -> io::Result<Event> {
+                let (code, kind) = match self.1.take() {
+                    Some(code) => (code, KeyEventKind::Release),
+                    None => {
+                        let code = self.0.remove(0);
+                        self.1 = Some(code);
+                        (code, KeyEventKind::Press)
+                    }
+                };
+                Ok(Event::Key(KeyEvent::new_with_kind(
+                    code,
+                    KeyModifiers::NONE,
+                    kind,
+                )))
+            }
+        }
+
+        let tmp = tempfile::Builder::new()
+            .prefix("czv_release_")
+            .tempdir()
+            .unwrap();
+        for name in ["1.png", "2.png", "3.png", "4.png"] {
+            RgbaImage::new(4, 4).save(tmp.path().join(name)).unwrap();
+        }
+        let (image, label, gallery) =
+            load_source(ImageSource::Path(tmp.path().join("1.png"))).unwrap();
+        let (picker, _) = picker_from_caps(&crate::ImageCaps {
+            protocol: crate::ImageProtocol::Sixel,
+            cell_px: (9, 18),
+            sixel_registers: 256,
+        });
+        let mut viewer = Viewer::new(label, image, picker, SixelLane::Plain, gallery);
+        let backend = crate::host_backend::HostBackend::new(Vec::new(), Some((40, 12)));
+        let mut terminal = Terminal::with_options(
+            backend,
+            ratatui::TerminalOptions {
+                viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 40, 12)),
+            },
+        )
+        .unwrap();
+        let keys = vec![KeyCode::Right, KeyCode::Char('z'), KeyCode::Char('q')];
+        view_loop(&mut terminal, &mut viewer, &mut Keys(keys, None)).unwrap();
+
+        assert_eq!(viewer.gallery.unwrap().index, 1, "→ 1 回で 1 枚");
+        assert!(matches!(viewer.zoom, Zoom::Actual), "z 1 回で切り替わる");
+    }
 
     /// 自然順 —— 数字は数値として比べる（`img2 < img10`・先頭ゼロ無視）。
     #[test]

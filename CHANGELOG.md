@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.41
+
+### Fixed
+
+- **On Windows, a key is no longer taken twice.** Windows reports both pressing and releasing a key, and cozy acted on both: every typed character went in twice, and in the image viewer `→` skipped a picture and `z` did nothing.
+- **On Windows, saving a file that has hard links keeps them**, as it already did on Linux and macOS. The save used to replace the file, so the other names kept the old content without a word. When the number of links cannot be read, cozy writes the file in place instead of replacing it.
+- **On Windows, saving a file keeps what belongs to it**: permissions given to that file alone, the hidden and system attributes, alternate data streams and the creation time. They used to be lost on every save. When Windows refuses to replace the file, for example because another program holds it, cozy writes it in place.
+
 ## v0.2.40
 
 ### Changed

@@ -2,7 +2,7 @@ use crate::action::Action;
 use crate::state::EditorState;
 use crate::state::key::{KeyCode, KeyModifiers};
 use crate::ui::Keymap;
-use crossterm::event::{Event, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyEvent, KeyEventKind, MouseButton, MouseEventKind};
 use std::io;
 use std::time::Duration;
 
@@ -37,8 +37,17 @@ pub enum InputEvent {
     Ignore,
 }
 
+/// Whether a key event is the user typing, as opposed to letting go of a key.
+///
+/// Windows reports both the press and the release; taking both enters every
+/// character twice. Auto-repeat counts as typing.
+pub(crate) fn is_key_down(key: &KeyEvent) -> bool {
+    key.kind != KeyEventKind::Release
+}
+
 pub fn map_event(editor: &EditorState, event: Event) -> InputEvent {
     match event {
+        Event::Key(key_event) if !is_key_down(&key_event) => InputEvent::Ignore,
         Event::Key(key_event) => match ct_code(key_event.code) {
             Some(code) => {
                 let mods = ct_mods(key_event.modifiers);
@@ -110,7 +119,7 @@ fn ct_mods(mods: crossterm::event::KeyModifiers) -> KeyModifiers {
 mod tests {
     use super::*;
     use crate::state::EditorMode;
-    use crossterm::event::{KeyCode as CtKeyCode, KeyEvent, KeyModifiers as CtKeyModifiers};
+    use crossterm::event::{KeyCode as CtKeyCode, KeyModifiers as CtKeyModifiers};
 
     #[test]
     fn ctrl_p_enters_command_mode() {
@@ -121,6 +130,23 @@ mod tests {
             map_event(&editor, event),
             InputEvent::Action(Action::EnterMode(EditorMode::Command))
         ));
+    }
+
+    /// Windows sends the release of every key as well as the press.
+    #[test]
+    fn letting_go_of_a_key_types_nothing() {
+        let editor = EditorState::new(None);
+        let action = |kind| {
+            let key = KeyEvent::new_with_kind(CtKeyCode::Char('p'), CtKeyModifiers::CONTROL, kind);
+            match map_event(&editor, Event::Key(key)) {
+                InputEvent::Action(action) => Some(action),
+                _ => None,
+            }
+        };
+
+        assert!(action(KeyEventKind::Press).is_some());
+        assert_eq!(action(KeyEventKind::Repeat), action(KeyEventKind::Press));
+        assert_eq!(action(KeyEventKind::Release), None);
     }
 
     #[test]
